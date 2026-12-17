@@ -1,0 +1,22 @@
+{
+  "name": "rn-chatgpt-bridge",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --check server.mjs",
+    "start": "node server.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "jose": "^6.3.1",
+    "zod": "^4.6.7"
+  },
+  "engines": {
+    "node": "22.x"
+  }
+}
