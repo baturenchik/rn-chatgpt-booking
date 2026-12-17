@@ -70,10 +70,10 @@ export function availabilityServer(access) {
   description:'Request a 30-minute slot only after the customer explicitly agrees to the exact time. The hold is pending provider confirmation, not an appointment. Do not collect medical information.',
   inputSchema:{start:z.string().regex(DATE),confirm:z.literal(true)},
   annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:true,idempotentHint:false},
-  _meta:{securitySchemes:[{type:'oauth2',scopes:[READ_SCOPE,HOLD_SCOPE,'openid','email']}]}
+  _meta:{securitySchemes:[{type:'oauth2',scopes:testHoldsEnabled?[READ_SCOPE,HOLD_SCOPE,'openid','email']:[READ_SCOPE]}]}
  },async({start})=>{
   const fail=message=>({isError:true,content:[{type:'text',text:message}]});
-  if(!access?.scopes?.includes(HOLD_SCOPE))return {...fail('Verify your email before requesting a hold.'),_meta:{'mcp/www_authenticate':['Bearer resource_metadata="'+metadata+'", error="insufficient_scope", scope="openid email consultations:read consultations:hold"']}};
+  if(!access?.scopes?.includes(READ_SCOPE))return fail('Connect with an authorized account before requesting a hold.');
   if(access.demo) {
    if(!demoHoldsEnabled)return fail('Reviewer demo holds are disabled.');
    const t=Date.parse(start);
@@ -83,6 +83,7 @@ export function availabilityServer(access) {
    return {structuredContent:result,content:[{type:'text',text:JSON.stringify(result)}]};
   }
   if(!testHoldsEnabled||access.sub!==testerSubject)return fail('Live holds are not enabled for this account. No hold was created.');
+  if(!access?.scopes?.includes(HOLD_SCOPE))return {...fail('Verify your email before requesting a hold.'),_meta:{'mcp/www_authenticate':['Bearer resource_metadata="'+metadata+'", error="insufficient_scope", scope="openid email consultations:read consultations:hold"']}};
   try{
    const profile=await fetch(new URL('/userinfo',OAUTH_ISSUER),{headers:{Authorization:'Bearer '+access.token},signal:AbortSignal.timeout(8000),redirect:'error'});
    if(!profile.ok)return fail('Email verification for this request could not be confirmed.');
@@ -106,7 +107,7 @@ if(process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) h
   res.writeHead(200,{'Content-Type':'text/plain','Cache-Control':'no-store'});return res.end(process.env.OPENAI_APPS_CHALLENGE);
  }
  if(!configured)return send(res,503,{error:'OAuth is not configured'});
- if(req.method==='GET'&&path==='/.well-known/oauth-protected-resource/mcp')return send(res,200,{resource,authorization_servers:[OAUTH_ISSUER],scopes_supported:(demoHoldsEnabled||testHoldsEnabled)?[READ_SCOPE,HOLD_SCOPE,'openid','email']:[READ_SCOPE],bearer_methods_supported:['header']});
+ if(req.method==='GET'&&path==='/.well-known/oauth-protected-resource/mcp')return send(res,200,{resource,authorization_servers:[OAUTH_ISSUER],scopes_supported:testHoldsEnabled?[READ_SCOPE,HOLD_SCOPE,'openid','email']:[READ_SCOPE],bearer_methods_supported:['header']});
  if(path!=='/mcp')return send(res,404,{error:'Not found'});
  let access;
  try{
