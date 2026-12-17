@@ -6,6 +6,18 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { z } from 'zod';
 const { PUBLIC_ORIGIN, OAUTH_ISSUER, OAUTH_JWKS_URL, BOOKING_READ_TOKEN } = process.env;
 const BACKEND = 'https://rn-booking-test.onrender.com';
+// Only the exact Auth0 subject of the pre-created demo user can enter demo mode.
+const demoSubject = process.env.REVIEWER_DEMO_SUBJECT || '';
+const isDemo = sub => /^auth0\|[A-Za-z0-9_-]+$/.test(demoSubject) && sub === demoSubject;
+const pacificHour = new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+function demoTimes(a,b) {
+ const options=[];
+ for(let t=Math.ceil(a/1800000)*1800000;t+1800000<=b&&options.length<6;t+=1800000){
+  if(!['12:00','13:30','15:00'].includes(pacificHour.format(t))) continue;
+  options.push({start:new Date(t).toISOString(),end:new Date(t+1800000).toISOString()});
+ }
+ return {timeZone:'America/Los_Angeles',clustered:options,other:[],demo:true,notice:'Reviewer demo: sample times only. No live calendar was accessed.'};
+}
 const READ_SCOPE = 'consultations:read';
 const HOLD_SCOPE = 'consultations:hold';
 const holdToken=process.env.CHATGPT_HOLD_TOKEN;
@@ -36,6 +48,10 @@ function availabilityServer(access) {
   try{
    const a=Date.parse(start),b=Date.parse(end);
    if(!Number.isFinite(a)||!Number.isFinite(b)||b<=a||b-a>7*864e5)throw Error('Bad range');
+   if(access?.demo) {
+    const out=demoTimes(a,b);
+    return {structuredContent:out,content:[{type:'text',text:JSON.stringify(out)}]};
+   }
    const u=new URL('/oroville/availability',BACKEND);u.searchParams.set('start',start);u.searchParams.set('end',end);
    const r=await fetch(u,{headers:{Authorization:'Bearer '+BOOKING_READ_TOKEN},signal:AbortSignal.timeout(12000),redirect:'error'});
    if(!r.ok)throw Error('Availability unavailable');
@@ -54,6 +70,7 @@ function availabilityServer(access) {
   _meta:{securitySchemes:[{type:'oauth2',scopes:[READ_SCOPE,HOLD_SCOPE,'openid','email']}]}
  },async({start})=>{
   const fail=message=>({isError:true,content:[{type:'text',text:message}]});
+  if(access?.demo)return fail('This demo account cannot place live holds.');
   if(!access?.scopes?.includes(HOLD_SCOPE))return {...fail('Verify your email before requesting a hold.'),_meta:{'mcp/www_authenticate':['Bearer resource_metadata="'+metadata+'", error="insufficient_scope", scope="openid email consultations:read consultations:hold"']}};
   try{
    const profile=await fetch(new URL('/userinfo',OAUTH_ISSUER),{headers:{Authorization:'Bearer '+access.token},signal:AbortSignal.timeout(8000),redirect:'error'});
@@ -90,7 +107,10 @@ http.createServer(async(req,res)=>{
   const {payload}=await jwtVerify(token,jwks,{algorithms:['RS256'],issuer:OAUTH_ISSUER,audience:resource,requiredClaims:['exp','sub']});
   if(typeof payload.scope!=='string'||!payload.scope.split(/\s+/).includes(READ_SCOPE))
     return send(res,403,{error:'Insufficient scope'},{'WWW-Authenticate':'Bearer error="insufficient_scope", scope="'+READ_SCOPE+'"'});
-  access={token,sub:payload.sub,scopes:payload.scope.split(/\s+/)};
+  const demo=isDemo(payload.sub);
+  // Database/password identities are never treated as live customers.
+  if(payload.sub.startsWith('auth0|')&&!demo)return send(res,403,{error:'Account not permitted'});
+  access={token,sub:payload.sub,demo,scopes:payload.scope.split(/\s+/)};
   }
  }catch{return send(res,401,{error:'Unauthorized'},{'WWW-Authenticate':'Bearer resource_metadata="'+metadata+'"'});}
  if(req.method!=='POST')return send(res,405,{error:'Method not allowed'},{Allow:'POST'});
